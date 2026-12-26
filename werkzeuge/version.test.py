@@ -145,6 +145,15 @@ class Liste(Fall):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertIn("* Liste\\<Text> lesbar ([#5](https://github.com/firma/probe/pull/5))\n", self.ruf()["liste"])
 
+    def test_titel_bleiben_reiner_text(self):
+        for titel, zeile in (("fix(a[b]): Bild ![x](https://example.org/x)", r"**a\[b\]:** Bild !\[x\](https://example.org/x)"),
+                             ("fix: Feld `Liste<T>[]` lesbar", "Feld `Liste<T>[]` lesbar"),
+                             ("fix: offen `[x](y)", r"offen \`\[x\](y)"),
+                             ("fix: ` a `` b ` [x](y) `", r"\` a \`\` b \` \[x\](y) \`"),
+                             (r"fix: \` [x](y) `", r"\\\` \[x\](y) \`")):
+            self.commit(titel)
+            self.assertIn(f"* {zeile} (", self.ruf()["liste"], titel)
+
     def test_hinweis_auf_englische_titel(self):
         self.commit("fix: require fresh keys for grants")
         self.commit("fix: Mail öffnet wieder nach dem Neustart")
@@ -206,6 +215,26 @@ class Schreiben(Fall):
             self.fehler(grund)
         os.remove(os.path.join(self.repo, ".release-please-manifest.json"))
         self.fehler("nicht für das Werkzeug eingerichtet")
+
+    def test_verweise_fuehren_nie_aus_dem_repo(self):
+        fremd = self.repo + "-fremd"
+        os.mkdir(fremd)
+        with open(os.path.join(fremd, "version.txt"), "w") as f:
+            f.write("0.1.0\n")
+        self.commit("feat: Suche")
+        for name, ziel, extra in (("CHANGELOG.md", os.path.join(fremd, "neu.md"), []), ("version.txt", "../probe-fremd/version.txt", ["version.txt"]),
+                                  ("ordner", fremd, ["ordner/version.txt"]), (None, None, [".git/HEAD"]), (None, None, ["/etc/hosts"])):
+            self.git("reset", "-q", "--hard")
+            self.git("clean", "-qfd")
+            if name:
+                if os.path.lexists(os.path.join(self.repo, name)):
+                    os.remove(os.path.join(self.repo, name))
+                os.symlink(ziel, os.path.join(self.repo, name))
+            self.datei("release-please-config.json", json.dumps({"packages": {".": {"extra-files": extra}}}))
+            self.fehler("außerhalb des Repos", "--schreiben")
+        self.assertEqual(os.listdir(fremd), ["version.txt"])
+        with open(os.path.join(fremd, "version.txt")) as f:
+            self.assertEqual(f.read(), "0.1.0\n")
 
     def test_unvollstaendiger_klon(self):
         self.commit("feat: Suche")

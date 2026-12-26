@@ -58,6 +58,9 @@ def datei(repo, name, ref=None):
     if ref:
         return git(repo, "show", f"{ref}:{name}") if git_ja(repo, "cat-file", "-e", f"{ref}:{name}") else None
     pfad = os.path.join(repo, name)
+    # Alles Geschriebene wird vorher hier gelesen: Ein Verweis (Datei oder Ordner) führt nie aus dem Repo hinaus.
+    if os.path.realpath(pfad) != os.path.join(os.path.realpath(repo), os.path.normpath(name)):
+        raise Fehler(f"{name} ist ein Verweis oder liegt außerhalb des Repos")
     if not os.path.isfile(pfad):
         return None
     with open(pfad, encoding="utf-8", newline="") as f:
@@ -189,6 +192,12 @@ def netzadresse(repo):
     return m and f"https://github.com/{m[1]}"
 
 
+def klartext(titel):
+    """PR-Titel als reiner Text: keine Verweise, Bilder oder HTML-Stellen. Einfache `Code-Stellen` bleiben lesbar."""
+    teile = [titel] if "``" in titel or "\\" in titel else re.split(r"(`[^`]+`)", titel)
+    return "".join(t if i % 2 else re.sub(r"([\\`<\[\]])", r"\\\1", t) for i, t in enumerate(teile))
+
+
 def als_markdown(neu, alt, datum, stand, alle, paare, adresse):
     titel = dict(paare)
     gruppen = {}
@@ -205,7 +214,7 @@ def als_markdown(neu, alt, datum, stand, alle, paare, adresse):
             zeilen += [f"### {kopf}", ""]
             for e in sorted(gruppen[kopf], key=lambda e: (not e["bereich"], e["bereich"].lower())):
                 ort, pfad = (f"#{e['pr']}", f"pull/{e['pr']}") if e["pr"] else (e["commit"][:7], f"commit/{e['commit']}")
-                zeilen.append("* " + (f"**{e['bereich']}:** " if e["bereich"] else "") + e["text"].replace("<", r"\<")
+                zeilen.append("* " + (f"**{klartext(e['bereich'])}:** " if e["bereich"] else "") + klartext(e["text"])
                               + (f" ([{ort}]({adresse}/{pfad}))" if adresse else f" ({ort})"))
             zeilen.append("")
     return "\n".join(zeilen) + "\n", intern
@@ -223,7 +232,7 @@ def extra_dateien(config):
             ergebnis.append((e["path"], True))
         else:
             raise Fehler(f"{CONFIG}: extra-files kennt hier nur einfache Pfade und json mit $.version")
-        if os.path.normpath(ergebnis[-1][0]).startswith(("..", "/")):
+        if os.path.normpath(ergebnis[-1][0]).lower().split(os.sep)[0] in ("", "..", ".git"):
             raise Fehler(f"{CONFIG}: {ergebnis[-1][0]} liegt außerhalb des Repos")
     return ergebnis
 
@@ -293,7 +302,7 @@ def lauf(repo, schreiben=False, nummer=None, datum=None):
                                            netzadresse(repo))
     antwort["liste"] = text
     antwort["hinweise"] = [f"klingt englisch, vor dem Zusammenführen übersetzen: {e['text']}" for e in alle
-                           if e["text"] in text and not DEUTSCH.search(e["text"])
+                           if klartext(e["text"]) in text and not DEUTSCH.search(e["text"])
                            and len(re.findall(r"(?<![\w-])[a-z]{3,}(?![\w-])", e["text"])) >= 3]
     erster = KOPF.search(liste)
     ort = erster.start() if erster else len(liste)
